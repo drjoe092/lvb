@@ -12,5 +12,6 @@ libs/
 ### LVB Generated Files ###
 /lvb
 /test/src/COMMON/test_lib*/testprog.exe
+/tests/.build/
 outtree
 logfile.tsv

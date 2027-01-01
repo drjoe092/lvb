@@ -47,11 +47,22 @@ Compile LVB:
 make
 ~~~~
 
-Run tests:
+Run the 53 legacy tests with `make test` or its alias `make tests`.
+
+Run the new GoogleTest suite with:
 
 ~~~~
-make test
+make test-gtest
 ~~~~
+
+The GoogleTest suite requires a C++17-capable compiler, `curl`, `shasum`, and
+`tar`. On the first run, it downloads and verifies the pinned GoogleTest
+release from GitHub, then builds it with the compiler selected by `CXX`.
+The download and build artifacts live under `tests/.build/`.
+
+`make test-gtest` automatically builds and runs tests from
+`tests/unit/*_test.cpp`. The `tests/integration/` and `tests/e2e/` directories
+are reserved for future integration and end-to-end tests.
 
 If you use LVB, please cite the following paper:
 
