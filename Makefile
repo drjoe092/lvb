@@ -45,24 +45,17 @@
 # Makefile - makefile for LVB
 
 # Requires GNU make
-# Requires pod2html (this will usually be present if Perl is installed)
-# Requires LibreOffice (and soffice must be on PATH)
+# Requires Perl for the test suite and pod2html for documentation targets.
 #
-# It is always safer to make from scratch after changing the source code
-# or Makefile, e.g.
+# Source and header edits trigger incremental rebuilds.
+# Run make clean before switching compilers or build flags.
 #
-# make clean
+# On Intel macOS, install GCC with Homebrew first: brew install gcc
+# On Linux, the default compiler is g++.
 #
-# first.
-#
-# For 64-bit Linux on AMD or Intel-based hardware, compile with
-#
-# make
-#
-# AFTER BUILDING LVB, RUN TESTS IMMEDIATELY: DO
-#
-# make test
-#
+# Build with make, run the legacy suite with make test,
+# and run the GoogleTest suite with make test-gtest.
+# Set CXX to select a different compiler.
 #
 # Directories
 TEST_DIR = ./test/src
@@ -71,35 +64,33 @@ LVB_SRC_DIR = ./src
 #LVB_READ_FILE_DIR = ./LVB_READ_FILES/src
 
 ### define compilers and compiler options
-G++ = g++
-CC = g++
+ifneq ($(filter default undefined,$(origin CXX)),)
+ifeq ($(shell uname -s),Darwin)
+GCC_PREFIX := $(shell brew --prefix gcc 2>/dev/null)
+HOMEBREW_CXX := $(firstword $(wildcard $(addsuffix /bin/g++-[0-9]*,$(GCC_PREFIX))))
+CXX = $(or $(HOMEBREW_CXX),$(error Install Homebrew GCC with 'brew install gcc' or set CXX to an OpenMP-capable C++ compiler))
+else
 CXX = g++
+endif
+endif
+CXXFLAGS ?= -O3
+OPENMP_FLAGS ?= -fopenmp
+LVB_CXXFLAGS = -std=c++11 $(OPENMP_FLAGS)
+AR ?= ar
 
-# No warnings
+# System-dependent macros for Linux and macOS
+LM = -lm
+RANLIB = ranlib
+EXE =
+OBJ = o
+LIB_EXT = a
 
-CFLAGS += -O3 -fopenmp -std=c++11
-CXXFLAGS += -O3 -fopenmp -std=c++11
+# The legacy .c sources also use C++ headers and types.
+%.$(OBJ) : %.c Makefile
+	$(CXX) $(CPPFLAGS) $(CFLAGS) $(CXXFLAGS) $(LVB_CXXFLAGS) -MMD -MP -x c++ -c $< -o $@
 
-# Warnings
-
-# CFLAGS += -Wall -g -O3 -fopenmp -std=c++11
-# CXXFLAGS += -Wall -g -O3 -fopenmp -std=c++11
-
-# Profiling
-
-# CFLAGS += -g -O3 -fopenmp -std=c++11 -ftest-coverage -fprofile-arcs -pg
-# CXXFLAGS += -g -O3 -fopenmp -std=c++11 -ftest-coverage -fprofile-arcs -pg
-
-# System-dependent macros - OK for Linux and UNIX-like systems, for others will
-# require change
-LM = -lm		# UNIX
-RANLIB = ranlib	# UNIX
-EXE =			# UNIX
-OBJ = o			# UNIX
-LIB_EXT = a		# UNIX
-
-%.OBJ : %.c
-	$(CC) $(CFLAGS) $<
+%.$(OBJ) : %.cpp Makefile
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(LVB_CXXFLAGS) -MMD -MP -c $< -o $@
 
 # LVB library
 LVB_LIB = libLVB.$(LIB_EXT)
@@ -138,11 +129,31 @@ LVB_READ_FILE_OBJS = 	$(LVB_SRC_DIR)/CommandLineParser.$(OBJ) \
 						$(LVB_SRC_DIR)/Verbose.$(OBJ)
 						
 
-LVB_LIB_OBJS_OUTPUT = $(LVB_LIB_OBJS)
-
 # Object files that are used directly and will not go into the library
 
 LVB_PROG_OBJS = $(LVB_SRC_DIR)/Main.$(OBJ)
+LVB_DEPS = $(LVB_LIB_OBJS:.$(OBJ)=.d) $(LVB_READ_FILE_OBJS:.$(OBJ)=.d) $(LVB_PROG_OBJS:.$(OBJ)=.d)
+
+# GoogleTest is built from source with the same compiler as LVB.
+GTEST_VERSION := 1.17.0
+GTEST_SHA256 := 65fab701d9829d38cb77c14acdc431d2108bfdbf8979e40eb8ae567edf10b27c
+GTEST_URL := https://codeload.github.com/google/googletest/tar.gz/refs/tags/v$(GTEST_VERSION)
+GTEST_BUILD_DIR := tests/.build
+GTEST_RELEASE_DIR := $(GTEST_BUILD_DIR)/googletest-$(GTEST_VERSION)
+GTEST_SRC_DIR := $(GTEST_RELEASE_DIR)/googletest
+GTEST_CXXFLAGS := -std=c++17 -pthread
+GTEST_OBJS := $(addprefix $(GTEST_BUILD_DIR)/,gtest-all.o gtest_main.o)
+GTEST_LEVELS := unit integration e2e
+GTEST_SRCS := $(wildcard $(addprefix tests/,$(addsuffix /*_test.cpp,$(GTEST_LEVELS))))
+GTEST_TEST_OBJS := $(patsubst tests/%.cpp,$(GTEST_BUILD_DIR)/%.o,$(GTEST_SRCS))
+GTEST_PROG := $(GTEST_BUILD_DIR)/lvb_tests
+GTEST_MANIFEST := $(GTEST_BUILD_DIR)/test-sources.mk
+GTEST_FILTER ?= *
+
+ifeq ($(shell uname -s),Darwin)
+# Some macOS 26 SDK headers use the C spelling of static_assert with GCC.
+GTEST_SDK_CPPFLAGS := -D_Static_assert=static_assert
+endif
 
 # Documentation files
 
@@ -161,41 +172,90 @@ DOCS = $(DOCS_PROGRAMMER) \
 %.html : $(LVB_LIB)
 	pod2html $(notdir $*).c > $@
 
-all : lvb	# allow 'make all' as synonym for 'make lvb'
+.PHONY: all test tests test-gtest clean
 
-lvb : LVB_PROG $(DOCS)
+all : $(LVB_PROG) $(DOCS)
 
 #$(LVB_MANUAL) : LVBManual.odt
 #	soffice --headless --convert-to pdf:writer_pdf_Export LVBManual.odt
 
-LVB_PROG : $(LVB_LIB) $(LVB_PROG_OBJS)
-	$(G++) $(CFLAGS) $(LDFLAGS) -o $(LVB_PROG) $(LVB_PROG_OBJS) $(LVB_READ_FILE_OBJS) $(LIBS) $(LM)
+$(LVB_PROG) : $(LVB_LIB) $(LVB_PROG_OBJS) $(LVB_READ_FILE_OBJS)
+	$(CXX) $(CFLAGS) $(CXXFLAGS) $(OPENMP_FLAGS) $(LDFLAGS) -o $@ $(LVB_PROG_OBJS) $(LVB_READ_FILE_OBJS) $(LIBS) $(LM)
 
-$(LVB_LIB) : $(LVB_LIB_OBJS) $(LVB_READ_FILE_OBJS)
-	ar rv $@ $(LVB_LIB_OBJS_OUTPUT)
-	$(RANLIB) $(LVB_LIB)
+$(LVB_LIB) : $(LVB_LIB_OBJS)
+	$(AR) rc $@ $^
+	$(RANLIB) $@
 
 # If the main test script has changed, we should run the tests
 $(TEST_MANUAL) : $(TEST_DIR)/COMMON/go
 	pod2html $< >$@
 
-test : FORCE
-	cd test/src/COMMON ; env LVB_EXECUTABLE="`pwd`/../../../$(LVB_PROG)" LVB_LIBRARY="`pwd`/../../../$(LVB_LIB)" LVB_OTHERLIBS="$(LM)" LVB_HEADER_PATH=".." GPLUSPLUS="$(G++)" LINKERCPLUSPLUS="$(G++)" CFLAGS="$(CFLAGS)" ./go; cd ..;
-	
+test : $(LVB_PROG)
+	cd $(TEST_DIR)/COMMON && env \
+		LVB_EXECUTABLE="$(CURDIR)/$(LVB_PROG)" \
+		LVB_LIBRARY="$(CURDIR)/$(LVB_LIB)" \
+		LVB_OTHERLIBS="$(LM)" LVB_HEADER_PATH=".." \
+		GPLUSPLUS="$(CXX)" LINKERCPLUSPLUS="$(CXX)" \
+		CFLAGS="$(CPPFLAGS) $(CFLAGS) $(CXXFLAGS) $(LVB_CXXFLAGS)" ./go
+
 tests : test	# allow 'make tests' as synonym for 'make test'
+
+test-gtest : $(GTEST_PROG) $(LVB_PROG)
+	@if [ "$(GTEST_FILTER)" != '*' ]; then \
+		test_list=$$(./$(GTEST_PROG) --gtest_fail_if_no_test_linked --gtest_list_tests --gtest_filter="$(GTEST_FILTER)") || exit $$?; \
+		if ! printf '%s\n' "$$test_list" | grep -q '^  [^[:space:]]'; then \
+			printf 'No GoogleTest cases match filter "%s"\n' "$(GTEST_FILTER)" >&2; \
+			exit 1; \
+		fi; \
+	fi
+	LVB_EXECUTABLE="$(CURDIR)/$(LVB_PROG)" ./$(GTEST_PROG) --gtest_fail_if_no_test_linked --gtest_filter="$(GTEST_FILTER)"
+
+GTEST_LINK_INPUTS := $(GTEST_TEST_OBJS) $(GTEST_OBJS) $(LVB_READ_FILE_OBJS) $(LVB_LIB)
+$(GTEST_PROG) : $(GTEST_LINK_INPUTS)
+	$(CXX) $(CXXFLAGS) $(GTEST_CXXFLAGS) $(OPENMP_FLAGS) $(LDFLAGS) -o $@ $(GTEST_LINK_INPUTS) $(LM)
+	printf '%s\n' 'GTEST_LINKED_SRCS := $(GTEST_SRCS)' > "$(GTEST_MANIFEST).tmp"
+	mv "$(GTEST_MANIFEST).tmp" "$(GTEST_MANIFEST)"
+
+# Compare the source lists so adding or removing a test always relinks.
+-include $(GTEST_MANIFEST)
+ifneq ($(GTEST_LINKED_SRCS),$(GTEST_SRCS))
+.PHONY: gtest-sources-changed
+$(GTEST_PROG) : gtest-sources-changed
+endif
+
+$(GTEST_BUILD_DIR)/%.o : tests/%.cpp Makefile | $(GTEST_RELEASE_DIR)
+	mkdir -p "$(@D)"
+	$(CXX) $(CPPFLAGS) $(GTEST_SDK_CPPFLAGS) $(CXXFLAGS) $(GTEST_CXXFLAGS) $(OPENMP_FLAGS) \
+		-I $(LVB_SRC_DIR) -isystem $(GTEST_SRC_DIR)/include -MMD -MP -c $< -o $@
+
+$(GTEST_OBJS) : $(GTEST_BUILD_DIR)/%.o : Makefile | $(GTEST_RELEASE_DIR)
+	$(CXX) $(CPPFLAGS) $(GTEST_SDK_CPPFLAGS) $(CXXFLAGS) $(GTEST_CXXFLAGS) -I $(GTEST_SRC_DIR) \
+		-isystem $(GTEST_SRC_DIR)/include -c $(GTEST_SRC_DIR)/src/$*.cc -o $@
+
+$(GTEST_RELEASE_DIR) :
+	mkdir -p "$(GTEST_BUILD_DIR)"
+	@set -eu; \
+		stage=$$(mktemp -d "$(GTEST_BUILD_DIR)/download.XXXXXX"); \
+		trap 'rm -rf "$$stage"' EXIT; \
+		curl -fsSL --retry 2 "$(GTEST_URL)" -o "$$stage/googletest.tar.gz"; \
+		printf '%s  %s\n' "$(GTEST_SHA256)" "$$stage/googletest.tar.gz" | shasum -a 256 -c -; \
+		tar -xzf "$$stage/googletest.tar.gz" -C "$$stage"; \
+		mv -n "$$stage/googletest-$(GTEST_VERSION)" "$(GTEST_BUILD_DIR)/"
 
 # make clean to remove files generated by a previous make, leaving
 # source files
-clean : FORCE
+clean :
 	rm -f $(LVB_PROG) \
-	rm -f test/test*/*.o \
-	rm -f test/test*/testprog.exe \
-	rm pod2htmd.tmp \
-	rm pod2htmi.tmp \
+	$(TEST_DIR)/COMMON/test_lib*/*.o \
+	$(TEST_DIR)/COMMON/test_lib*/testprog.exe \
+	pod2htmd.tmp \
+	pod2htmi.tmp \
 	$(LVB_LIB) \
 	$(LVB_LIB_OBJS) \
 	$(LVB_READ_FILE_OBJS) \
 	$(LVB_PROG_OBJS) \
+	$(LVB_DEPS) \
 	$(DOCS)
+	rm -rf tests/.build
 
-FORCE:
+-include $(LVB_DEPS) $(GTEST_TEST_OBJS:.o=.d)
