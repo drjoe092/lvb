@@ -1,9 +1,11 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <fcntl.h>
 #include <limits>
 #include <memory>
 #include <string>
@@ -112,17 +114,23 @@ TEST(RandomTest, GeneratesVariedValuesWithAClockSeed)
     CheckRandomValues(static_cast<int>(seed));
 }
 
-// LVB writes diagnostics to stdout. GoogleTest's death tests capture stderr.
-void CaptureDiagnosticOutput()
+// Send stdout to GoogleTest's death-test capture and discard the child's stderr.
+void CaptureDiagnosticStdout()
 {
-    if (dup2(STDERR_FILENO, STDOUT_FILENO) == -1)
+    // Flush startup output before redirecting stdout in a re-executed child.
+    if (std::fflush(stdout) == EOF || dup2(STDERR_FILENO, STDOUT_FILENO) == -1)
         _exit(125);
+
+    const int discarded_stderr = open("/dev/null", O_WRONLY);
+    if (discarded_stderr == -1 || dup2(discarded_stderr, STDERR_FILENO) == -1)
+        _exit(125);
+    close(discarded_stderr);
 }
 
 TEST(DiagnosticDeathTest, CrashFormatsMessageAndExits)
 {
     EXPECT_EXIT({
-        CaptureDiagnosticOutput();
+        CaptureDiagnosticStdout();
         crash("%ld is causing trouble", 32447881L);
     }, ::testing::ExitedWithCode(EXIT_FAILURE), "FATAL ERROR: 32447881 is causing trouble\n");
 }
@@ -130,7 +138,7 @@ TEST(DiagnosticDeathTest, CrashFormatsMessageAndExits)
 TEST(DiagnosticDeathTest, ScreamFormatsMessageAndReturns)
 {
     EXPECT_EXIT({
-        CaptureDiagnosticOutput();
+        CaptureDiagnosticStdout();
         scream("%d %d %d %d %d %d %d %s!", 1, 2, 3, 4, 5, 6, 7, "TEST%STRING%GOES%d%d%dHERE");
         std::puts("returned!");
         std::exit(EXIT_SUCCESS);
@@ -140,7 +148,7 @@ TEST(DiagnosticDeathTest, ScreamFormatsMessageAndReturns)
 TEST(MathDeathTest, ExpRejectsOverflow)
 {
     EXPECT_EXIT({
-        CaptureDiagnosticOutput();
+        CaptureDiagnosticStdout();
         errno = 0;
         exp_wrapper(std::numeric_limits<double>::max());
     }, ::testing::ExitedWithCode(EXIT_FAILURE),
@@ -150,7 +158,7 @@ TEST(MathDeathTest, ExpRejectsOverflow)
 TEST(MathDeathTest, ExpRejectsUnderflow)
 {
     EXPECT_EXIT({
-        CaptureDiagnosticOutput();
+        CaptureDiagnosticStdout();
         errno = 0;
         exp_wrapper(-std::numeric_limits<double>::max());
     }, ::testing::ExitedWithCode(EXIT_FAILURE),
@@ -160,7 +168,7 @@ TEST(MathDeathTest, ExpRejectsUnderflow)
 TEST(MathDeathTest, LogRejectsNegativeNumbers)
 {
     EXPECT_EXIT({
-        CaptureDiagnosticOutput();
+        CaptureDiagnosticStdout();
         log_wrapper(-1);
     }, ::testing::ExitedWithCode(EXIT_FAILURE),
        "FATAL ERROR: internal error detected in function log_wrapper\\(\\):\ndomain error");
@@ -169,7 +177,7 @@ TEST(MathDeathTest, LogRejectsNegativeNumbers)
 TEST(MathDeathTest, PowRejectsZeroToThePowerOfZero)
 {
     EXPECT_EXIT({
-        CaptureDiagnosticOutput();
+        CaptureDiagnosticStdout();
         pow_wrapper(0, 0);
     }, ::testing::ExitedWithCode(EXIT_FAILURE),
        "FATAL ERROR: internal error detected in function pow_wrapper\\(\\):\ndomain error");
@@ -178,7 +186,7 @@ TEST(MathDeathTest, PowRejectsZeroToThePowerOfZero)
 TEST(MathDeathTest, PowRejectsFractionalExponentForNegativeBase)
 {
     EXPECT_EXIT({
-        CaptureDiagnosticOutput();
+        CaptureDiagnosticStdout();
         pow_wrapper(-3, 1.5);
     }, ::testing::ExitedWithCode(EXIT_FAILURE),
        "FATAL ERROR: internal error detected in function pow_wrapper\\(\\):\ndomain error");
