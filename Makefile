@@ -143,11 +143,12 @@ GTEST_RELEASE_DIR := $(GTEST_BUILD_DIR)/googletest-$(GTEST_VERSION)
 GTEST_SRC_DIR := $(GTEST_RELEASE_DIR)/googletest
 GTEST_CXXFLAGS := -std=c++17 -pthread
 GTEST_OBJS := $(addprefix $(GTEST_BUILD_DIR)/,gtest-all.o gtest_main.o)
-GTEST_UNIT_DIR := tests/unit
-GTEST_UNIT_SRCS := $(wildcard $(GTEST_UNIT_DIR)/*_test.cpp)
-GTEST_UNIT_OBJS := $(patsubst $(GTEST_UNIT_DIR)/%.cpp,$(GTEST_BUILD_DIR)/unit/%.o,$(GTEST_UNIT_SRCS))
+GTEST_LEVELS := unit integration e2e
+GTEST_SRCS := $(wildcard $(addprefix tests/,$(addsuffix /*_test.cpp,$(GTEST_LEVELS))))
+GTEST_TEST_OBJS := $(patsubst tests/%.cpp,$(GTEST_BUILD_DIR)/%.o,$(GTEST_SRCS))
 GTEST_PROG := $(GTEST_BUILD_DIR)/lvb_tests
-GTEST_UNIT_MANIFEST := $(GTEST_BUILD_DIR)/unit-sources.mk
+GTEST_MANIFEST := $(GTEST_BUILD_DIR)/test-sources.mk
+GTEST_FILTER ?= *
 
 ifeq ($(shell uname -s),Darwin)
 # Some macOS 26 SDK headers use the C spelling of static_assert with GCC.
@@ -199,24 +200,32 @@ test : $(LVB_PROG)
 
 tests : test	# allow 'make tests' as synonym for 'make test'
 
-test-gtest : $(GTEST_PROG)
-	./$(GTEST_PROG) --gtest_fail_if_no_test_linked
+test-gtest : $(GTEST_PROG) $(LVB_PROG)
+	@if [ "$(GTEST_FILTER)" != '*' ]; then \
+		test_list=$$(./$(GTEST_PROG) --gtest_fail_if_no_test_linked --gtest_list_tests --gtest_filter="$(GTEST_FILTER)") || exit $$?; \
+		if ! printf '%s\n' "$$test_list" | grep -q '^  [^[:space:]]'; then \
+			printf 'No GoogleTest cases match filter "%s"\n' "$(GTEST_FILTER)" >&2; \
+			exit 1; \
+		fi; \
+	fi
+	LVB_EXECUTABLE="$(CURDIR)/$(LVB_PROG)" ./$(GTEST_PROG) --gtest_fail_if_no_test_linked --gtest_filter="$(GTEST_FILTER)"
 
-$(GTEST_PROG) : $(GTEST_UNIT_OBJS) $(GTEST_OBJS) $(LVB_LIB)
-	$(CXX) $(CXXFLAGS) $(GTEST_CXXFLAGS) $(OPENMP_FLAGS) $(LDFLAGS) -o $@ $(GTEST_UNIT_OBJS) $(GTEST_OBJS) $(LVB_LIB) $(LM)
-	printf '%s\n' 'GTEST_LINKED_UNIT_SRCS := $(GTEST_UNIT_SRCS)' > "$(GTEST_UNIT_MANIFEST).tmp"
-	mv "$(GTEST_UNIT_MANIFEST).tmp" "$(GTEST_UNIT_MANIFEST)"
+GTEST_LINK_INPUTS := $(GTEST_TEST_OBJS) $(GTEST_OBJS) $(LVB_READ_FILE_OBJS) $(LVB_LIB)
+$(GTEST_PROG) : $(GTEST_LINK_INPUTS)
+	$(CXX) $(CXXFLAGS) $(GTEST_CXXFLAGS) $(OPENMP_FLAGS) $(LDFLAGS) -o $@ $(GTEST_LINK_INPUTS) $(LM)
+	printf '%s\n' 'GTEST_LINKED_SRCS := $(GTEST_SRCS)' > "$(GTEST_MANIFEST).tmp"
+	mv "$(GTEST_MANIFEST).tmp" "$(GTEST_MANIFEST)"
 
 # Compare the source lists so adding or removing a test always relinks.
--include $(GTEST_UNIT_MANIFEST)
-ifneq ($(GTEST_LINKED_UNIT_SRCS),$(GTEST_UNIT_SRCS))
-.PHONY: gtest-unit-sources-changed
-$(GTEST_PROG) : gtest-unit-sources-changed
+-include $(GTEST_MANIFEST)
+ifneq ($(GTEST_LINKED_SRCS),$(GTEST_SRCS))
+.PHONY: gtest-sources-changed
+$(GTEST_PROG) : gtest-sources-changed
 endif
 
-$(GTEST_BUILD_DIR)/unit/%.o : $(GTEST_UNIT_DIR)/%.cpp Makefile | $(GTEST_RELEASE_DIR)
+$(GTEST_BUILD_DIR)/%.o : tests/%.cpp Makefile | $(GTEST_RELEASE_DIR)
 	mkdir -p "$(@D)"
-	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(GTEST_CXXFLAGS) $(OPENMP_FLAGS) \
+	$(CXX) $(CPPFLAGS) $(GTEST_SDK_CPPFLAGS) $(CXXFLAGS) $(GTEST_CXXFLAGS) $(OPENMP_FLAGS) \
 		-I $(LVB_SRC_DIR) -isystem $(GTEST_SRC_DIR)/include -MMD -MP -c $< -o $@
 
 $(GTEST_OBJS) : $(GTEST_BUILD_DIR)/%.o : Makefile | $(GTEST_RELEASE_DIR)
@@ -249,4 +258,4 @@ clean :
 	$(DOCS)
 	rm -rf tests/.build
 
--include $(LVB_DEPS) $(GTEST_UNIT_OBJS:.o=.d)
+-include $(LVB_DEPS) $(GTEST_TEST_OBJS:.o=.d)

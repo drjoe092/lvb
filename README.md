@@ -60,9 +60,20 @@ The GoogleTest suite requires a C++17-capable compiler, `curl`, `shasum`, and
 release from GitHub, then builds it with the compiler selected by `CXX`.
 The download and build artifacts live under `tests/.build/`.
 
-`make test-gtest` automatically builds and runs tests from
-`tests/unit/*_test.cpp`. The `tests/integration/` and `tests/e2e/` directories
-are reserved for future integration and end-to-end tests.
+`make test-gtest` discovers `*_test.cpp` files in `tests/unit/`,
+`tests/integration/`, and `tests/e2e/`. The parser and CLI tests reuse the
+legacy alignment fixtures. The CLI tests copy inputs into per-case temporary
+directories. Successful cases run with fixed search seeds, and cases that
+used the default seed in the legacy suite also run without a seed argument.
+
+Use a GoogleTest filter to run a specific suite or case. A filter that matches
+no tests fails the target.
+
+~~~~
+make test-gtest GTEST_FILTER='PhylipIntegrationTest.*'
+make test-gtest GTEST_FILTER='LegacyCli/*'
+make test-gtest GTEST_FILTER='DefaultSeedCli/*'
+~~~~
 
 If you use LVB, please cite the following paper:
 
